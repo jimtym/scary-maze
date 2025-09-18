@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Follow the Ball — Fixed Path</title>
+  <style>
+    html, body { height:100%; }
+    body { margin:0; background:#000; display:flex; align-items:center; justify-content:center; color:#ddd; font-family:Arial, Helvetica, sans-serif; }
+    #wrap { position:relative; }
+    canvas { background:#000; display:block; box-shadow:0 0 24px rgba(0,0,0,0.8); }
+    #ui { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; flex-direction:column; gap:10px; background:rgba(0,0,0,0.65); }
+    #ui button { padding:10px 14px; border:0; border-radius:10px; background:#1f8b4c; color:white; font-weight:bold; cursor:pointer; }
+    #scare { position:fixed; inset:0; display:none; align-items:center; justify-content:center; background:#000; }
+    #scare img { width:100%; height:100%; object-fit:cover; }
+    #msg { position:absolute; bottom:8px; left:8px; right:8px; font-size:12px; color:#cfcfcf; text-shadow:0 1px 2px #000; }
+  </style>
+</head>
+<body>
+  <div id="wrap">
+    <canvas id="c"></canvas>
+    <div id="ui">
+      <div><strong>Follow the green ball with your finger.</strong></div>
+      <div style="font-size:13px; opacity:0.9;">Click Start. (No need to touch the screen.)</div>
+      <button id="start">Start</button>
+      <div id="msg"></div>
+    </div>
+  </div>
+  <div id="scare">
+    <img src="exorcist.jpg" alt="scare">
+    <audio id="scream" src="scream.wav" preload="auto"></audio>
+  </div>
+
+<script>
+const c = document.getElementById('c');
+const ctx = c.getContext('2d');
+const ui = document.getElementById('ui');
+const startBtn = document.getElementById('start');
+const msg = document.getElementById('msg');
+const scare = document.getElementById('scare');
+const scream = document.getElementById('scream');
+
+const img = new Image();
+img.src = 'maze.png';
+
+let pre = null, progress = 0, last = 0, playing = false;
+
+// Hand-tuned path for this maze image (normalized 0..1)
+const pathNorm = [
+  [0.02,0.04],[0.92,0.04],
+  [0.92,0.23],[0.72,0.23],
+  [0.72,0.37],[0.86,0.37],
+  [0.86,0.51],[0.62,0.51],
+  [0.62,0.32],[0.52,0.32],
+  [0.52,0.61],[0.94,0.61],
+  [0.94,0.94],
+  [0.60,0.94],
+  [0.60,0.75],
+  [0.40,0.75],
+  [0.40,0.90],
+  [0.05,0.90]
+];
+
+function n2p(pt){ return {x: pt[0]*c.width, y: pt[1]*c.height}; }
+
+function precompute(norm){
+  const pix = norm.map(n2p);
+  const lens=[], cum=[0]; let total=0;
+  for(let i=0;i<pix.length-1;i++){ const dx=pix[i+1].x-pix[i].x, dy=pix[i+1].y-pix[i].y; const L=Math.hypot(dx,dy); lens.push(L); total+=L; cum.push(total); }
+  return {pix,lens,cum,total};
+}
+
+function pointAt(pre, t){
+  const target = t*pre.total;
+  for(let i=0;i<pre.lens.length;i++){ if(pre.cum[i+1]>=target){
+      const s=pre.pix[i], e=pre.pix[i+1], L=pre.lens[i];
+      const r = L? (target-pre.cum[i])/L : 0;
+      return {x:s.x+(e.x-s.x)*r, y:s.y+(e.y-s.y)*r};
+  }}
+  return pre.pix[pre.pix.length-1];
+}
+
+function speed(t){
+  const base = 200;
+  const dip = 1 - 0.45 * Math.exp(-((t-0.6)*(t-0.6))/0.003);
+  return base * dip;
+}
+
+function draw(){
+  ctx.clearRect(0,0,c.width,c.height);
+  ctx.drawImage(img,0,0,c.width,c.height);
+  ctx.lineJoin='round'; ctx.lineCap='round';
+  ctx.globalAlpha=0.18; ctx.strokeStyle='#00ff66'; ctx.lineWidth=16;
+  ctx.beginPath(); ctx.moveTo(pre.pix[0].x,pre.pix[0].y);
+  for(let i=1;i<pre.pix.length;i++) ctx.lineTo(pre.pix[i].x,pre.pix[i].y);
+  ctx.stroke();
+  ctx.globalAlpha=1; ctx.strokeStyle='#2d2d2d'; ctx.lineWidth=8;
+  ctx.beginPath(); ctx.moveTo(pre.pix[0].x,pre.pix[0].y);
+  for(let i=1;i<pre.pix.length;i++) ctx.lineTo(pre.pix[i].x,pre.pix[i].y);
+  ctx.stroke();
+}
+
+function drawBall(p){
+  ctx.fillStyle='#00ff66';
+  ctx.beginPath(); ctx.arc(p.x,p.y,6,0,Math.PI*2); ctx.fill();
+  ctx.globalAlpha=0.25; ctx.beginPath(); ctx.arc(p.x,p.y,22,0,Math.PI*2); ctx.fill(); ctx.globalAlpha=1;
+}
+
+function loop(ts){
+  if(!playing) return;
+  if(!last) last=ts;
+  const dt=(ts-last)/1000; last=ts;
+
+  draw();
+  progress = Math.min(1, progress + (speed(progress)*dt)/pre.total);
+  const p = pointAt(pre, progress);
+  drawBall(p);
+
+  if(progress>=0.62){ triggerScare(); return; }
+  requestAnimationFrame(loop);
+}
+
+function triggerScare(){
+  playing=false;
+  scare.style.display='flex';
+  try{ scream.currentTime=0; scream.play(); }catch(e){}
+}
+
+img.onload = ()=>{
+  // set canvas to image size (clamped for large screens)
+  let w = img.naturalWidth, h = img.naturalHeight;
+  const maxW = 1100;
+  if (w > maxW) { h = Math.round(h * (maxW/w)); w = maxW; }
+  c.width = w; c.height = h;
+  pre = precompute(pathNorm);
+  draw();
+  ui.style.display='flex';
+  msg.textContent = 'Maze loaded ('+w+'×'+h+'). Click Start.';
+};
+
+startBtn.onclick = ()=>{
+  if(!pre) return;
+  ui.style.display='none';
+  progress=0; last=0; playing=true;
+  requestAnimationFrame(loop);
+};
+</script>
+</body>
+</html>
